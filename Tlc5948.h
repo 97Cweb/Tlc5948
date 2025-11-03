@@ -1,7 +1,37 @@
 #ifndef TLC5948_LIB_H
 #define TLC5948_LIB_H
+#pragma once
+
+// Must come first so Serial/pinMode/digitalWrite/shiftOut/etc. are known
+#include <Arduino.h>
 #include <SPI.h>
-//#include <util/atomic.h>
+// ----- ESP32 LEDC header (must be at file scope) -----
+#if defined(ARDUINO_ARCH_ESP32)
+  #include <driver/ledc.h>
+#endif
+
+// ===== ESP32 default pin map (override with -D or before include) =====
+#if defined(ARDUINO_ARCH_ESP32)
+#ifndef TLC5948_LAT_PIN
+  #define TLC5948_LAT_PIN   5    // your latch
+#endif
+#ifndef TLC5948_GSCLK_PIN
+  #define TLC5948_GSCLK_PIN 22   // your GSCLK
+#endif
+#ifndef TLC5948_SCLK_PIN
+  #define TLC5948_SCLK_PIN  20   // your SPI SCLK
+#endif
+#ifndef TLC5948_MOSI_PIN
+  #define TLC5948_MOSI_PIN  21   // your SPI MOSI (SIN)
+#endif
+#ifndef TLC5948_MISO_PIN
+  #define TLC5948_MISO_PIN  -1   // not used
+#endif
+#ifndef TLC5948_SS_PIN
+  #define TLC5948_SS_PIN    -1   // not used
+#endif
+#endif
+
 
 // pin assignments; todo replace with enum maybe
 #ifdef ARDUINO_TEENSY40 // Teensy version
@@ -12,6 +42,13 @@ const int SSEL = 10; // slave select, HW SS, not needed
 const int SIN = 11;   // serial data input (to Tlc5948)
 const int SOUT = 12;  // serial data output (from Tlc5948) 
 const int SCLK = 13;  // serial data clock
+#elif defined(ARDUINO_ARCH_ESP32)
+  const int LAT   = TLC5948_LAT_PIN;
+  const int GSCLK = TLC5948_GSCLK_PIN;
+  const int SSEL  = TLC5948_SS_PIN;
+  const int SIN   = TLC5948_MOSI_PIN;
+  const int SOUT  = TLC5948_MISO_PIN;
+  const int SCLK  = TLC5948_SCLK_PIN;
 #else // assume Arduino Nano
 //#warning "Using Arduino Nano Pin Definitions"
 const int LAT = 3;   // latch control, using D3
@@ -24,7 +61,7 @@ const int SCLK = 13;  // HW SCLK, using D13
 
 // SPI settings
 const uint32_t TLC5948_SPI_SPEED = 25000000;// 33mhz listed on data sheet, 25Mhz seems to work
-const unsigned int TLC5948_BIT_ORDER = MSBFIRST;
+const unsigned int TLC5948_BIT_ORDER = SPI_MSBFIRST;
 const unsigned int TLC5948_SPI_MODE = SPI_MODE0;
 const int NUM_CHANNELS = 16;
 const uint32_t PWM_FREQ = 8000000; // max speed from fast PWM mode
@@ -442,6 +479,52 @@ inline void Tlc5948::startBuiltinGsclk() {
 inline void Tlc5948::stopBuiltinGsclk() {
     analogWrite(GSCLK,0);
 }
+
+#elif defined(ARDUINO_ARCH_ESP32)
+inline void disableSPI() {}
+inline void enableSPI()  {}
+// Simple 1-bit shifters for manual clocking (non-SPI path)
+inline void bitBang1() {
+  digitalWrite(SIN, HIGH);
+  digitalWrite(SCLK, HIGH);
+  digitalWrite(SCLK, LOW);
+}
+
+inline void bitBang0() {
+  digitalWrite(SIN, LOW);
+  digitalWrite(SCLK, HIGH);
+  digitalWrite(SCLK, LOW);
+}
+
+inline void Tlc5948::startBuiltinGsclk() {
+  pinMode(GSCLK, OUTPUT);
+
+  // Use a mode available across cores
+  ledc_mode_t speed_mode = LEDC_LOW_SPEED_MODE;
+
+  // 2-bit resolution => duty range 0..3, so 50% ≈ 2
+  ledc_timer_config_t tcfg = {};
+  tcfg.speed_mode      = speed_mode;
+  tcfg.duty_resolution = LEDC_TIMER_2_BIT;
+  tcfg.timer_num       = LEDC_TIMER_0;
+  tcfg.freq_hz         = 2000000;       // 2 MHz GSCLK to start
+  tcfg.clk_cfg         = LEDC_AUTO_CLK;
+  ledc_timer_config(&tcfg);
+
+  ledc_channel_config_t c = {};
+  c.gpio_num   = (gpio_num_t)GSCLK;
+  c.speed_mode = speed_mode;
+  c.channel    = LEDC_CHANNEL_0;
+  c.intr_type  = LEDC_INTR_DISABLE;
+  c.timer_sel  = LEDC_TIMER_0;
+  c.duty       = 2;  // 50% of 0..3
+  c.hpoint     = 0;
+  ledc_channel_config(&c);
+
+  // Ensure output starts
+  ledc_update_duty(speed_mode, LEDC_CHANNEL_0);
+}
+
 
 #else // untested platform, fallback functions
 #warning "Non-tested platform, feel free to add a PR on GitHub!"

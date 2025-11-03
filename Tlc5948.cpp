@@ -231,6 +231,12 @@ void Tlc5948::begin(bool usingSPI, uint8_t numberTlcs) {
         pinMode(SOUT,INPUT);  // MISO -> data from TLC5948
         pinMode(SCLK,OUTPUT);  // SCLK -> SPI clk
     }
+    
+    #if defined(ARDUINO_ARCH_ESP32)
+      if (usingSPI) {
+        SPI.begin(SCLK, SOUT, SIN, SSEL);  // SCK, MISO, MOSI, SS
+      }
+    #endif
 
     pinMode(SSEL,OUTPUT); // slave select output -> prevent SPI slave mode
     pinMode(LAT,OUTPUT);   // latch control
